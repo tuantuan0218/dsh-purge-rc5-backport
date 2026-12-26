@@ -1,0 +1,6 @@
+# 临时工作目录（diff 生成用的副本）
+/a/
+/b/
+# 抓取脚本与 base64 缓存
+pull_from_air.py
+*.b64

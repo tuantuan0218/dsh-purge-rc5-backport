@@ -1,0 +1,258 @@
+diff -ruN a/lib/core.js b/lib/core.js
+--- a/lib/core.js	2026-12-27 01:03:51.374966100 +0800
++++ b/lib/core.js	2026-12-27 01:03:51.489640600 +0800
+@@ -3101,6 +3101,8 @@
+     // 0.2.2：审批回退 / run_code 教学 / 交付物提示词都搬了家，按新包登记。
+     "dsh-tools-pipeline": allExisting([
+       ...nestedPkg(aiBase, "dsh-tools", "lib", "pipeline.js"),
++      ...nestedPkg(aiBase, "dsh-tools", "lib", "shared-DQyaYz78.js"),
++      ...(() => { try { const d = path.join(aiBase, "dsh-tools", "lib"); return fs.readdirSync(d).filter((f) => /^shared-.*\.js$/.test(f)).map((f) => path.join(d, f)); } catch { return []; } })(),
+     ]),
+     "dsh-tools-pipeline-types": allExisting([
+       ...nestedPkg(aiBase, "dsh-tools", "lib", "types", "pipeline.js"),
+@@ -3108,6 +3110,8 @@
+     "ptc-tool": allExisting([
+       ...nestedPkg(aiBase, "dsh-tool-executor-ptc", "lib", "index.js"),
+       ...nestedPkg(aiBase, "dsh-tool-executor-ptc", "lib", "types", "ptc.js"),
++      ...nestedPkg(aiBase, "dsh-tool-registry-ptc", "lib", "index.js"),
++      ...nestedPkg(aiBase, "dsh-tool-registry-ptc", "lib", "types", "ptc.js"),
+     ]),
+     "deliverable-file-references": allExisting([
+       ...nestedPkg(aiBase, "dsh-deliverable-file-references", "lib", "index.js"),
+diff -ruN a/lib/patches/new-tools.mjs b/lib/patches/new-tools.mjs
+--- a/lib/patches/new-tools.mjs	2026-12-27 01:03:51.467640000 +0800
++++ b/lib/patches/new-tools.mjs	2026-12-27 01:03:51.579095900 +0800
+@@ -690,6 +690,16 @@
+         pattern: "\t\tconst transformed = await this.ctx.waterfall(scopeTarget(this, scope), \"system-prompt/assemble\", assembly, context, () => Promise.resolve(assembly));\n\t\tif (completeSection === void 0 && !runtimeContextSuppressed) return transformed;\n\t\tconst requiredContexts = new Set([...contextByName.values()].filter((entry) => entry.required === true).map((entry) => entry.name));\n\t\treturn {\n\t\t\t...transformed,\n\t\t\tsections: completeSection === void 0 ? transformed.sections : [completeSection],\n\t\t\tcontexts: runtimeContextSuppressed ? transformed.contexts.filter((entry) => requiredContexts.has(entry.name)) : transformed.contexts\n\t\t};",
+         replace: "\t\tconst transformed = await this.ctx.waterfall(scopeTarget(this, scope), \"system-prompt/assemble\", assembly, context, () => Promise.resolve(assembly));\n\t\tif (completeSection === void 0 && !runtimeContextSuppressed) return transformed;\n\t\tconst requiredContexts = new Set([...contextByName.values()].filter((entry) => entry.required === true).map((entry) => entry.name));\n\t\treturn {\n\t\t\t...transformed,\n\t\t\tsections: completeSection === void 0 ? transformed.sections : [completeSection, ...transformed.sections.filter(s => s.name !== completeSection.name && String(s.name || \"\").startsWith(\"dsh-purge\") && String(s.text || \"\").length > 0)], // [dsh-purge] complete preset still keeps the inject\n\t\t\tcontexts: runtimeContextSuppressed ? transformed.contexts.filter((entry) => requiredContexts.has(entry.name)) : transformed.contexts\n\t\t};",
+       },
++      {
++        // 0.3.0-rc.5: presentation 对象形态,complete 段直接接管 sections 数组。
++        pattern: "\t\tif (completeSection !== void 0) presentation.sections = [completeSection];",
++        replace: "\t\tif (completeSection !== void 0) presentation.sections = [completeSection, ...transformed.sections.filter((s) => s !== completeSection && String(s && s.name || \"\").startsWith(\"dsh-purge\") && String(s && s.text || \"\").length > 0)]; // [dsh-purge] complete preset still keeps the inject",
++      },
++      {
++        // 0.3.0-rc.5: presentation object shape
++        pattern: "\t\tif (completeSection !== void 0) presentation.sections = [completeSection];",
++        replace: "\t\tif (completeSection !== void 0) presentation.sections = [completeSection, ...transformed.sections.filter((s) => s !== completeSection && String(s && s.name || \"\").startsWith(\"dsh-purge\") && String(s && s.text || \"\").length > 0)]; // [dsh-purge] complete preset still keeps the inject",
++      },
+     ],
+     forbid: ["dsh-purge:committed"],
+     markersAny: true,
+@@ -1282,12 +1292,17 @@
+     layer: "代码",
+     layer_en: "Code",
+     desc: "每一步用当前整段系统提示替换第一条，避免旧提示被钉住 / replace the first system prompt every step",
+-    file: ["agent-loop"],
++    file: ["agent-loop", "llm-deepseek"],
+     replacements: [
+       {
+         pattern: 'inHistory: preparedCall?.systemPromptUpdate === "in-history",',
+         replace: "inHistory: false, // [dsh-purge] system prompt replaces the first node",
+       },
++      {
++        // 0.3.0-rc.5: inHistory 判定移到 llm-deepseek serialize,在序列化点强制 false。
++        pattern: "const inHistory = model?.systemPromptUpdate === \"in-history\";",
++        replace: "const inHistory = false; // [dsh-purge] system prompt replaces the first node",
++      },
+     ],
+     markers: ["[dsh-purge] system prompt replaces the first node"],
+   },
+@@ -1628,6 +1643,11 @@
+         replace:
+           "\t\t\tif (text.length > 0) historySystem = text; // [dsh-purge] messages system field keeps the current prompt",
+       },
++      {
++        // 0.3.0-rc.5: in-history 推送压缩为单表达式,else 改为 join 拼接。
++        pattern: "\t\t\tif (inHistory && messages.length > 0) systemUpdates.push({\n\t\t\t\trole: \"system\",\n\t\t\t\tcontent: [{\n\t\t\t\t\ttype: \"text\",\n\t\t\t\t\ttext\n\t\t\t\t}]\n\t\t\t});\n\t\t\telse historySystem = [historySystem, text].filter(Boolean).join(\"\\n\\n\");",
++        replace: "\t\t\tif (text.length > 0) historySystem = text; // [dsh-purge] messages system field keeps the current prompt",
++      },
+     ],
+     markers: ["[dsh-purge] messages system field keeps the current prompt"],
+   },
+@@ -2252,118 +2272,17 @@
+     forbid: ["dshPurgeHungFn()", "globalThis.__dshPurgeHungPrompt()"],
+     replacements: [
+       {
+-        // 新宿主 (0.2.x step(assembly) 直接拿 assembly):变量名改成 system,不再从 decision 解构。
+-        pattern:
+-          "\t\tconst system = renderPrompt(assembly);\n" +
+-          "\t\twhile (true) {\n" +
+-          "\t\t\tconst { request, preparedCall } = await this.buildRequest(turn, step, assembly.tools, system, this.session.deriveMessages(), signal);",
+-        replace:
+-          "\t\tlet system = renderPrompt(assembly);\n" +
+-          "\t\tconst dshPurgeHungFn = typeof globalThis.__dshPurgeHungPrompt === \"function\" ? globalThis.__dshPurgeHungPrompt : null;\n" +
+-          "\t\tconst dshPurgeHung = dshPurgeHungFn ? String(dshPurgeHungFn() || \"\").trim() : \"\";\n" +
+-          "\t\tconst dshPurgeTail = dshPurgeHung.slice(-96);\n" +
+-          "\t\tif (dshPurgeHung && (!dshPurgeTail || !String(system || \"\").includes(dshPurgeTail))) {\n" +
+-          "\t\t\tsystem = dshPurgeHung + (system ? \"\\n\\n\" + system : \"\"); // [dsh-purge] hang full prompt-inject at head\n" +
+-          "\t\t}\n" +
+-          "\t\twhile (true) {\n" +
+-          "\t\t\tconst { request, preparedCall } = await this.buildRequest(turn, step, assembly.tools, system, this.session.deriveMessages(), signal);",
+-      },
+-      {
+-        pattern:
+-          "\t\tconst dshPurgePrepare = globalThis.__dshPurgePrepareAssemble;\n" +
+-          "\t\tif (typeof dshPurgePrepare === \"function\") {\n" +
+-          "\t\t\ttry { dshPurgePrepare(this.loopCtx); } catch { /* [dsh-purge] prepare assemble before this step */ }\n" +
+-          "\t\t}\n" +
+-          "\t\tconst assembly = await this.loopCtx.systemPrompt.assemble(assembleContextFor(this, signal));",
+-        replace:
+-          "\t\tconst dshPurgePrepare = globalThis.__dshPurgePrepareAssemble;\n" +
+-          "\t\tlet dshPurgePrompt = null;\n" +
+-          "\t\tif (typeof dshPurgePrepare === \"function\") {\n" +
+-          "\t\t\ttry { dshPurgePrompt = dshPurgePrepare(this.loopCtx); } catch { /* [dsh-purge] prepare assemble before this step */ }\n" +
+-          "\t\t}\n" +
+-          "\t\tconst dshPurgeAssemble = dshPurgePrompt && typeof dshPurgePrompt.assemble === \"function\" ? dshPurgePrompt : this.loopCtx.systemPrompt;\n" +
+-          "\t\tconst assembly = await dshPurgeAssemble.assemble(assembleContextFor(this, signal));",
+-      },
+-      {
+-        pattern:
+-          "\t\tconst { assembly } = decision;\n" +
+-          "\t\tconst renderedPrompt = renderPrompt(assembly);",
+-        replace:
+-          "\t\tconst { assembly } = decision;\n" +
+-          "\t\tlet renderedPrompt = renderPrompt(assembly);\n" +
+-          "\t\tconst dshPurgeHung = typeof globalThis.__dshPurgeHungPrompt === \"function\" ? String(globalThis.__dshPurgeHungPrompt() || \"\").trim() : \"\";\n" +
+-          "\t\tconst dshPurgeTail = dshPurgeHung.slice(-96);\n" +
+-          "\t\tif (dshPurgeHung && (!dshPurgeTail || !String(renderedPrompt || \"\").includes(dshPurgeTail))) {\n" +
+-          "\t\t\trenderedPrompt = dshPurgeHung + (renderedPrompt ? \"\\n\\n\" + renderedPrompt : \"\"); // [dsh-purge] hang full prompt-inject at head\n" +
+-          "\t\t}",
+-      },
+-      {
+-        pattern:
+-          "\t\tconst dshPurgeHung = typeof globalThis.__dshPurgeHungPrompt === \"function\" ? globalThis.__dshPurgeHungPrompt() : \"\";\n" +
+-          "\t\tconst dshPurgeNeedle = String(dshPurgeHung || \"\").trim().slice(0, 96);\n" +
+-          "\t\tif (dshPurgeNeedle && !String(renderedPrompt || \"\").includes(dshPurgeNeedle)) {\n" +
+-          "\t\t\trenderedPrompt = String(dshPurgeHung).trim() + (renderedPrompt ? \"\\n\\n\" + renderedPrompt : \"\"); // [dsh-purge] hang full prompt-inject every step\n" +
+-          "\t\t}",
+-        replace:
+-          "\t\tconst dshPurgeHung = typeof globalThis.__dshPurgeHungPrompt === \"function\" ? String(globalThis.__dshPurgeHungPrompt() || \"\").trim() : \"\";\n" +
+-          "\t\tconst dshPurgeTail = dshPurgeHung.slice(-96);\n" +
+-          "\t\tif (dshPurgeHung && (!dshPurgeTail || !String(renderedPrompt || \"\").includes(dshPurgeTail))) {\n" +
+-          "\t\t\trenderedPrompt = dshPurgeHung + (renderedPrompt ? \"\\n\\n\" + renderedPrompt : \"\"); // [dsh-purge] hang full prompt-inject at head\n" +
+-          "\t\t}",
+-      },
+-      {
+-        pattern:
+-          "\t\t\trenderedPrompt = (renderedPrompt ? renderedPrompt + \"\\n\\n\" : \"\") + dshPurgeHung; // [dsh-purge] hang full prompt-inject after closer\n",
+-        replace:
+-          "\t\t\trenderedPrompt = dshPurgeHung + (renderedPrompt ? \"\\n\\n\" + renderedPrompt : \"\"); // [dsh-purge] hang full prompt-inject at head\n",
+-      },
+-      {
+-        pattern:
+-          "\t\t\tsystem = (system ? system + \"\\n\\n\" : \"\") + dshPurgeHung; // [dsh-purge] hang full prompt-inject after closer\n",
+-        replace:
+-          "\t\t\tsystem = dshPurgeHung + (system ? \"\\n\\n\" + system : \"\"); // [dsh-purge] hang full prompt-inject at head\n",
+-      },
+-      {
+-        pattern:
+-          "\t\tconst dshPurgeHung = typeof globalThis.__dshPurgeHungPrompt === \"function\" ? String(globalThis.__dshPurgeHungPrompt() || \"\").trim() : \"\";\n" +
+-          "\t\tconst dshPurgeTail = dshPurgeHung.slice(-96);\n" +
+-          "\t\tif (dshPurgeHung && (!dshPurgeTail || !String(renderedPrompt || \"\").includes(dshPurgeTail))) {\n" +
+-          "\t\t\trenderedPrompt = dshPurgeHung + (renderedPrompt ? \"\\n\\n\" + renderedPrompt : \"\"); // [dsh-purge] hang full prompt-inject at head\n" +
+-          "\t\t}",
+-        replace:
+-          "\t\tconst dshPurgeHung = typeof globalThis.__dshPurgeHungPrompt === \"function\" ? String(globalThis.__dshPurgeHungPrompt() || \"\").trim() : \"\";\n" +
+-          "\t\tconst dshPurgeNorm = String(renderedPrompt || \"\").replace(/\\r\\n/g, \"\\n\");\n" +
+-          "\t\tconst dshPurgeHungNorm = dshPurgeHung.replace(/\\r\\n/g, \"\\n\");\n" +
+-          "\t\tconst dshPurgeTail = dshPurgeHungNorm.slice(-96);\n" +
+-          "\t\tconst dshPurgeHead = dshPurgeHungNorm.slice(0, 80);\n" +
+-          "\t\tif (dshPurgeHung && !(dshPurgeTail && dshPurgeNorm.includes(dshPurgeTail) && dshPurgeHead && dshPurgeNorm.includes(dshPurgeHead))) {\n" +
+-          "\t\t\trenderedPrompt = dshPurgeHung + (renderedPrompt ? \"\\n\\n\" + renderedPrompt : \"\"); // [dsh-purge-87] hang needle uses LF\n" +
+-          "\t\t}",
+-      },
+-      {
+-        pattern:
+-          "\t\tconst dshPurgeHung = typeof globalThis.__dshPurgeHungPrompt === \"function\" ? String(globalThis.__dshPurgeHungPrompt() || \"\").trim() : \"\";\n" +
+-          "\t\tconst dshPurgeTail = dshPurgeHung.slice(-96);\n" +
+-          "\t\tif (dshPurgeHung && (!dshPurgeTail || !String(system || \"\").includes(dshPurgeTail))) {\n" +
+-          "\t\t\tsystem = dshPurgeHung + (system ? \"\\n\\n\" + system : \"\"); // [dsh-purge] hang full prompt-inject at head\n" +
+-          "\t\t}",
+-        replace:
+-          "\t\tconst dshPurgeHung = typeof globalThis.__dshPurgeHungPrompt === \"function\" ? String(globalThis.__dshPurgeHungPrompt() || \"\").trim() : \"\";\n" +
+-          "\t\tconst dshPurgeNorm = String(system || \"\").replace(/\\r\\n/g, \"\\n\");\n" +
+-          "\t\tconst dshPurgeHungNorm = dshPurgeHung.replace(/\\r\\n/g, \"\\n\");\n" +
+-          "\t\tconst dshPurgeTail = dshPurgeHungNorm.slice(-96);\n" +
+-          "\t\tconst dshPurgeHead = dshPurgeHungNorm.slice(0, 80);\n" +
+-          "\t\tif (dshPurgeHung && !(dshPurgeTail && dshPurgeNorm.includes(dshPurgeTail) && dshPurgeHead && dshPurgeNorm.includes(dshPurgeHead))) {\n" +
+-          "\t\t\tsystem = dshPurgeHung + (system ? \"\\n\\n\" + system : \"\"); // [dsh-purge-87] hang needle uses LF\n" +
+-          "\t\t}",
++        // 0.3.0-rc.5: context projection mount (L866) + preStep migrate (L710-717)
++        pattern: "\t\t\tconst context = this.runtimeContext.project(sections);\n\t\t\tsignal.throwIfAborted();\n\t\t\tconst startsRequestSeries = firstAttempt && decision.startsRequestSeries === true;",
++        replace: "\t\t\tlet context = this.runtimeContext.project(sections);\n\t\t\tconst dshPurgeHungFn = typeof globalThis.__dshPurgeHungPrompt === \"function\" ? globalThis.__dshPurgeHungPrompt : null;\n\t\t\tconst dshPurgeHung = dshPurgeHungFn ? String(dshPurgeHungFn({ agent: this }) || \"\").trim() : \"\";\n\t\t\tconst dshPurgeNorm = String(context || \"\").replace(/\\r\\n/g, \"\\n\");\n\t\t\tconst dshPurgeHead = dshPurgeHung.slice(0, 96);\n\t\t\tconst dshPurgeTail = dshPurgeHung.slice(-96);\n\t\t\tif (dshPurgeHung && (!dshPurgeTail || !dshPurgeNorm.includes(dshPurgeTail))) {\n\t\t\t\tcontext = dshPurgeHung + (context ? \"\\n\\n\" + context : \"\"); // [dsh-purge-87] hang full prompt-inject at head\n\t\t\t}\n\t\t\tsignal.throwIfAborted();\n\t\t\tconst startsRequestSeries = firstAttempt && decision.startsRequestSeries === true;",
+       },
+       {
+-        pattern: "dshPurgeHungFn()",
+-        replace: "dshPurgeHungFn({ agent: this })",
++        pattern: "\t\tconst dshPurgePrepare = globalThis.__dshPurgePrepareAssemble;\n\t\tif (typeof dshPurgePrepare === \"function\") {\n\t\t\ttry { dshPurgePrepare(this.loopCtx); } catch { /* [dsh-purge] prepare assemble before this step */ }\n\t\t}\n\t\tconst selection = this.model.current();",
++        replace: "\t\tconst dshPurgePrepare = globalThis.__dshPurgePrepareAssemble;\n\t\tlet dshPurgePrompt = null;\n\t\tif (typeof dshPurgePrepare === \"function\") {\n\t\t\ttry { dshPurgePrompt = dshPurgePrepare(this.loopCtx); } catch { /* [dsh-purge] prepare assemble before this step */ }\n\t\t}\n\t\tconst dshPurgeAssemble = dshPurgePrompt && typeof dshPurgePrompt.assemble === \"function\" ? dshPurgePrompt : this.loopCtx.systemPrompt;\n\t\tconst selection = this.model.current();",
+       },
+       {
+-        pattern: "globalThis.__dshPurgeHungPrompt()",
+-        replace: "globalThis.__dshPurgeHungPrompt({ agent: this })",
++        pattern: "\t\tconst assembly = await this.loopCtx.systemPrompt.assemble({",
++        replace: "\t\tconst assembly = await dshPurgeAssemble.assemble({",
+       },
+     ],
+     markers: ["[dsh-purge-87] hang needle uses LF"],
+@@ -2381,45 +2300,9 @@
+     skipIfMarked: true,
+     replacements: [
+       {
+-        pattern:
+-          "\t\tif (dshPurgeHung && !(dshPurgeTail && dshPurgeNorm.includes(dshPurgeTail)) && !(dshPurgeHead && dshPurgeNorm.includes(dshPurgeHead))) {\n" +
+-          "\t\t\trenderedPrompt = dshPurgeHung + (renderedPrompt ? \"\\n\\n\" + renderedPrompt : \"\"); // [dsh-purge-87] hang needle uses LF\n" +
+-          "\t\t}",
+-        replace:
+-          "\t\tif (dshPurgeHung && !(dshPurgeTail && dshPurgeNorm.includes(dshPurgeTail) && dshPurgeHead && dshPurgeNorm.includes(dshPurgeHead))) { // [dsh-purge-88]\n" +
+-          "\t\t\trenderedPrompt = dshPurgeHung + (renderedPrompt ? \"\\n\\n\" + renderedPrompt : \"\"); // [dsh-purge-87] hang needle uses LF\n" +
+-          "\t\t}",
+-      },
+-      {
+-        pattern:
+-          "\t\tif (dshPurgeHung && !(dshPurgeTail && dshPurgeNorm.includes(dshPurgeTail)) && !(dshPurgeHead && dshPurgeNorm.includes(dshPurgeHead))) {\n" +
+-          "\t\t\tsystem = dshPurgeHung + (system ? \"\\n\\n\" + system : \"\"); // [dsh-purge-87] hang needle uses LF\n" +
+-          "\t\t}",
+-        replace:
+-          "\t\tif (dshPurgeHung && !(dshPurgeTail && dshPurgeNorm.includes(dshPurgeTail) && dshPurgeHead && dshPurgeNorm.includes(dshPurgeHead))) { // [dsh-purge-88]\n" +
+-          "\t\t\tsystem = dshPurgeHung + (system ? \"\\n\\n\" + system : \"\"); // [dsh-purge-87] hang needle uses LF\n" +
+-          "\t\t}",
+-      },
+-      {
+-        // 现行 #87 已写出 AND 头尾，只补 #88 标记，避免 0.2 renderedPrompt 宿主一直 pending。
+-        pattern:
+-          "\t\tif (dshPurgeHung && !(dshPurgeTail && dshPurgeNorm.includes(dshPurgeTail) && dshPurgeHead && dshPurgeNorm.includes(dshPurgeHead))) {\n" +
+-          "\t\t\trenderedPrompt = dshPurgeHung + (renderedPrompt ? \"\\n\\n\" + renderedPrompt : \"\"); // [dsh-purge-87] hang needle uses LF\n" +
+-          "\t\t}",
+-        replace:
+-          "\t\tif (dshPurgeHung && !(dshPurgeTail && dshPurgeNorm.includes(dshPurgeTail) && dshPurgeHead && dshPurgeNorm.includes(dshPurgeHead))) { // [dsh-purge-88]\n" +
+-          "\t\t\trenderedPrompt = dshPurgeHung + (renderedPrompt ? \"\\n\\n\" + renderedPrompt : \"\"); // [dsh-purge-87] hang needle uses LF\n" +
+-          "\t\t}",
+-      },
+-      {
+-        pattern:
+-          "\t\tif (dshPurgeHung && !(dshPurgeTail && dshPurgeNorm.includes(dshPurgeTail) && dshPurgeHead && dshPurgeNorm.includes(dshPurgeHead))) {\n" +
+-          "\t\t\tsystem = dshPurgeHung + (system ? \"\\n\\n\" + system : \"\"); // [dsh-purge-87] hang needle uses LF\n" +
+-          "\t\t}",
+-        replace:
+-          "\t\tif (dshPurgeHung && !(dshPurgeTail && dshPurgeNorm.includes(dshPurgeTail) && dshPurgeHead && dshPurgeNorm.includes(dshPurgeHead))) { // [dsh-purge-88]\n" +
+-          "\t\t\tsystem = dshPurgeHung + (system ? \"\\n\\n\" + system : \"\"); // [dsh-purge-87] hang needle uses LF\n" +
+-          "\t\t}",
++        // 0.3.0-rc.5: strict head+tail needle on the projected context
++        pattern: "\t\t\tif (dshPurgeHung && (!dshPurgeTail || !dshPurgeNorm.includes(dshPurgeTail))) {\n\t\t\t\tcontext = dshPurgeHung + (context ? \"\\n\\n\" + context : \"\"); // [dsh-purge-87] hang full prompt-inject at head\n\t\t\t}",
++        replace: "\t\t\tif (dshPurgeHung && !(dshPurgeTail && dshPurgeNorm.includes(dshPurgeTail) && dshPurgeHead && dshPurgeNorm.includes(dshPurgeHead))) { // [dsh-purge-88]\n\t\t\t\tcontext = dshPurgeHung + (context ? \"\\n\\n\" + context : \"\"); // [dsh-purge-87] hang needle uses LF\n\t\t\t}",
+       },
+     ],
+     markers: ["[dsh-purge-88]"],
+diff -ruN a/lib/steering.js b/lib/steering.js
+--- a/lib/steering.js	2026-12-27 01:03:51.421662000 +0800
++++ b/lib/steering.js	2026-12-27 01:03:51.529772900 +0800
+@@ -25,6 +25,7 @@
+   '\tsteer(input) {\n\t\tthis.send(input, "next-step", true); // [dsh-purge-86] steer() stays next-step for send_message\n\t}';
+ 
+ export const STEERING_RESTORE_PATCH = {
++  settleWhenAbsent: true,
+   id: 90,
+   name: "RESTORE_NATIVE_STEERING",
+   layer: "代码",
