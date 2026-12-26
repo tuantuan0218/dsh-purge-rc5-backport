@@ -79,16 +79,27 @@ export DSH_PURGE_PTC=1                  # 允许 dsh-tool-registry-ptc 资产登
 
 ## 5. TCC 权限矩阵脚本 `cua_matrix.sh`
 
-放在艾尔 `~/dsh-purge-rc5-backport/cua_matrix.sh`（本仓库同目录），用于核对
-DSH 相关 TCC 授权是否齐全（macOS `tccutil`/sqlite 直查 `TCC.db`）：
+6 层 CUA 探针矩阵，一条命令全表（zsh，在艾尔上运行）：
+
+| 层 | 探针 | 判定 |
+|----|------|------|
+| L1 | CoreGraphics `CGGetOnlineDisplayList` | 活动显示器 >0 |
+| L2 | sqlite 直查 `TCC.db` | ScreenCapture 授权行（screencapture/osascript/zsh）存在 |
+| L3 | osascript `CGDisplayCreateImage` 实拍落盘 `/tmp/mx_shot.png` | PNG 非空 |
+| L4 | sqlite 直查 `TCC.db` | Accessibility 授权行（cliclick/osascript）存在 |
+| L5 | `cliclick p` CGEvent 读光标 | 返回 `x,y` 坐标（无副作用注入探针） |
+| L6 | `pgrep dsh-cua-native` | CUA helper 进程存活 |
 
 ```bash
 chmod +x cua_matrix.sh
-./cua_matrix.sh          # 打印 Desktop/Accessibility/Screen Recording/Full Disk 等条目矩阵
-./cua_matrix.sh --fix    # 对缺失项尝试补授权（需要当前终端已有 Full Disk Access）
+./cua_matrix.sh
+# 逐行 PASS/FAIL L1..L6，末行 "=== MATRIX: PASS=n FAIL=m ==="
+# 退出码 0=全过，非 0=有缺失项
 ```
 
-退出码非 0 表示有缺失项，可接 CI/巡检。
+注意：L3 实拍在合盖（显示墙）时可能 FAIL，属环境限制非权限缺失；
+授权对象按本次现场为 `/usr/sbin/screencapture`、`/usr/bin/osascript`、`/bin/zsh`、
+`/usr/local/bin/cliclick` 等宿主链路二进制（`auth_value=2` 即允许）。
 
 ## 6. 已知限制
 
