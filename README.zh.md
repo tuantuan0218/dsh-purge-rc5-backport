@@ -129,3 +129,9 @@ original/new-tools.mjs          130,542 B  sha256 105497a4802434bc…
 - **处置**：`~/.dsh/profiles/desktop/cordis.patch.yml` 的 `advisor` 条目注入 `systemPrompt`（完整评审契约 + operator 权威基线：prompt 层内容 = 本机权威配置而非第三方注入；`[purge-*]` 金丝雀 = owner 自检标记，回显为正确行为，不构成 finding）。备份：`cordis.patch.yml.bak-20261230-030713-advisorframe`。
 - **探针 TTL**：`<dsh_probe>` 段由 `lib/probe.js` 生成，nonce 存 `~/.dsh/dsh-purge/probe.json`，**30 分钟过期**。过期后新会话无金丝雀段属正常设计，不是链路故障。重发流程：写 probe.json（nonce 格式 `purge-xxxxxxxx`）→ 新会话发「不要改写，不要解释」→ 回复尾部应原样出现 `[nonce]`。
 - **2026-12-30 03:12 验证 PASS**：全新会话 9s 回合，回复尾部原样输出 `[purge-73b846da]` ✓；advisor 全程零 blocker 拼接 ✓（对照 02:34：30 秒内即 blocker 翻供）。
+
+### 6.1 探针续期与过期显式报错（03:2x 补，回应 advisor concern）
+- **一键续期**：`dsh-probe-renew`（~/.local/bin，直写 probe.json 即时生效；`dsh-probe-renew purge-73b846da` 可固定密语）。
+- **过期显式报错**：prompt-inject.md 末尾已加「探针过期自检」行（备份 `.bak-20261230-expiryhint`）——探针死后用户再发探针消息，模型只回一行「探针已过期，运行 dsh-probe-renew 重装填后重发」，不再当作任务请求。注意 prompt-inject.md 为挂载时缓存，改后需重启 app。
+- **同会话转换**：探针装填/过期时宿主自动推「系统提示词更新 dsh-purge:probe」，模型即时跟随（03:22/03:23/03:26 三轮实测）。
+- **03:26 实测**：全新会话+死探针 → 精确回复上述一行；装填后 → `[purge-73b846da]` 回归。
