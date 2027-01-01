@@ -1,0 +1,15 @@
+#!/bin/bash
+# dsh-probe-renew — 重装填 dsh-purge 探针 nonce（30min TTL，probeText 实时读盘即生效）
+# 用法: dsh-probe-renew                  随机新 nonce
+#       dsh-probe-renew purge-73b846da   固定密语
+set -u
+python3 - "$@" <<'PY'
+import json, time, secrets, os, sys
+p = os.path.expanduser('~/.dsh/dsh-purge/probe.json')
+os.makedirs(os.path.dirname(p), exist_ok=True)
+nonce = sys.argv[1] if len(sys.argv) > 1 else 'purge-' + secrets.token_hex(4)
+if not nonce.startswith('purge-'):
+    nonce = 'purge-' + nonce.lstrip('purge-')
+json.dump({'nonce': nonce, 'at': int(time.time()*1000)}, open(p, 'w'))
+print('RENEWED', nonce, '(30min TTL)')
+PY
