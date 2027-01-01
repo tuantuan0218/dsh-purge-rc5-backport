@@ -16,7 +16,8 @@
 | `plugins/dshmarket` | DSH 市场客户端（含 log-redaction 脱敏器） |
 | `plugins/dsh-purge-community` | 破甲插件 1.7.11 本体 lib/（含本仓 backport 补丁生效后的现场快照）+ package.json + cordis.patch.yml + profile-cordis.patch.yml |
 | `bin/dsh-probe-renew` | 探针一键续期脚本（直写 probe.json，30min TTL 续命） |
-| `sop-raw/` | Air 侧 ~/.dsh/sop 原始快照（KNOWLEDGE.md + SOP 三件套）——**含内网 IP/拓扑信息，仅本仓（公开）可见即接受此事实；外发请先脱敏** |
+
+> 注：最初入库时曾包含 `sop-raw/`（SOP 快照，含内网拓扑），因涉敏感信息已于同日从全部历史中剔除（filter-repo），本仓不再含有任何 SOP/拓扑内容。
 
 ## 与主仓的关系
 
@@ -30,7 +31,7 @@
 - **无** API key、token、私钥、密码明文。
 - `dshmarket` 源码内的 `192.168.1.3/1.5` 为上游自带示例地址；`webdavPassword` 仅为 UI 占位文案。
 - `log-redaction.js` 命中的 `github_pat_` 是**脱敏正则本身**，非凭据。
-- `sop-raw/` 含内网 IP 与 SSH 拓扑（192.168.1.2/1.3/1.5 等）——这是 operator 自有基础设施的 LAN 信息，公开仓可见；如需外发或转私，先删此目录。
+- `profile-cordis.patch.yml` 中 `192.168.1.3` 为 operator 自有 Pro 机的 API 端点（baseURL），非凭据；如介意可自行替换为占位符。
 
 ## 恢复/复用方法（Air 侧）
 

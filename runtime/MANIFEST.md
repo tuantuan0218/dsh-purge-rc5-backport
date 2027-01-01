@@ -413,5 +413,4 @@
 108K	plugins/dsh-session-path
 604K	plugins/dsh-think-translate
 5.0M	plugins/dshmarket
- 28K	sop
 4.0K	bin
